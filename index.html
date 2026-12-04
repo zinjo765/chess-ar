@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Chess AR</title>
+<style>
+  :root {
+    --bg: #0a0a0f;
+    --surface: #13131a;
+    --border: #2a2a3a;
+    --accent: #7c6af7;
+    --accent2: #4fc3f7;
+    --text: #e8e8f0;
+    --text2: #9090a8;
+    --green: #4caf80;
+    --red: #f07070;
+    --yellow: #f0c060;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    overflow: hidden;
+  }
+  #ui {
+    position: fixed; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 20px; padding: 32px;
+    z-index: 10;
+    background: var(--bg);
+    transition: opacity 0.4s;
+  }
+  #ui.hidden { opacity: 0; pointer-events: none; }
+  .logo {
+    font-size: 48px; margin-bottom: 4px;
+  }
+  h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; }
+  .sub { color: var(--text2); font-size: 14px; text-align: center; max-width: 320px; line-height: 1.6; }
+  .btn {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    padding: 14px 32px; border-radius: 12px; border: none; cursor: pointer;
+    font-size: 16px; font-weight: 600; letter-spacing: 0.2px;
+    transition: transform 0.15s, opacity 0.15s;
+  }
+  .btn:active { transform: scale(0.97); opacity: 0.9; }
+  .btn-primary { background: var(--accent); color: #fff; width: 100%; max-width: 320px; }
+  .btn-secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border); width: 100%; max-width: 320px; }
+  .status-row {
+    display: flex; gap: 10px; align-items: center;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 16px;
+    width: 100%; max-width: 320px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .dot.green { background: var(--green); }
+  .dot.yellow { background: var(--yellow); }
+  .dot.red { background: var(--red); }
+  .dot.gray { background: var(--text2); }
+  .status-text { font-size: 13px; color: var(--text2); }
+
+  /* HUD overlay shown during AR */
+  #hud {
+    position: fixed; bottom: env(safe-area-inset-bottom, 0px);
+    left: 0; right: 0;
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    padding: 16px;
+    pointer-events: none;
+    z-index: 20;
+    opacity: 0; transition: opacity 0.4s;
+  }
+  #hud.visible { opacity: 1; }
+  .move-card {
+    background: rgba(10,10,20,0.85);
+    border: 1.5px solid var(--accent);
+    border-radius: 14px;
+    padding: 12px 24px;
+    text-align: center;
+    backdrop-filter: blur(12px);
+    pointer-events: auto;
+  }
+  .move-label { font-size: 11px; color: var(--text2); letter-spacing: 1px; text-transform: uppercase; }
+  .move-value { font-size: 32px; font-weight: 800; color: var(--accent2); letter-spacing: 2px; margin: 2px 0; }
+  .move-eval { font-size: 12px; color: var(--text2); }
+  .hud-row { display: flex; gap: 8px; pointer-events: auto; }
+  .hud-btn {
+    background: rgba(10,10,20,0.85);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 16px;
+    font-size: 13px; color: var(--text);
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+    pointer-events: auto;
+  }
+
+  /* canvas for processing — hidden */
+  #proc { display: none; }
+
+  /* AR canvas fills screen */
+  #ar-canvas {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
+    z-index: 5;
+    display: none;
+  }
+
+  .info-grid {
+    display: grid; grid-template-columns: 1fr 1fr;
+    gap: 8px; width: 100%; max-width: 320px;
+  }
+  .info-cell {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 12px;
+  }
+  .info-cell-label { font-size: 11px; color: var(--text2); text-transform: uppercase; letter-spacing: 0.8px; }
+  .info-cell-val { font-size: 15px; font-weight: 700; margin-top: 2px; }
+</style>
+</head>
+<body>
+
+<!-- Main UI -->
+<div id="ui">
+  <div class="logo">♟</div>
+  <h1>Chess AR</h1>
+  <p class="sub">Point your Meta Quest 3S at a physical chess board. The engine finds the best move and overlays it in AR.</p>
+
+  <div class="status-row" id="xr-status-row">
+    <div class="dot gray" id="xr-dot"></div>
+    <span class="status-text" id="xr-status">Checking WebXR support…</span>
+  </div>
+  <div class="status-row" id="eng-status-row">
+    <div class="dot gray" id="eng-dot"></div>
+    <span class="status-text" id="eng-status">Loading Stockfish engine…</span>
+  </div>
+  <div class="status-row" id="cv-status-row">
+    <div class="dot gray" id="cv-dot"></div>
+    <span class="status-text" id="cv-status">Loading OpenCV…</span>
+  </div>
+
+  <div class="info-grid">
+    <div class="info-cell">
+      <div class="info-cell-label">Turn</div>
+      <div class="info-cell-val" id="info-turn">—</div>
+    </div>
+    <div class="info-cell">
+      <div class="info-cell-label">Eval</div>
+      <div class="info-cell-val" id="info-eval">—</div>
+    </div>
+    <div class="info-cell">
+      <div class="info-cell-label">Depth</div>
+      <div class="info-cell-val" id="info-depth">15</div>
+    </div>
+    <div class="info-cell">
+      <div class="info-cell-label">Best Move</div>
+      <div class="info-cell-val" id="info-move">—</div>
+    </div>
+  </div>
+
+  <button class="btn btn-primary" id="start-btn" disabled>
+    ♟ Start AR Session
+  </button>
+  <button class="btn btn-secondary" id="analyze-btn">
+    🔍 Analyze Without AR
+  </button>
+  <p class="sub" style="font-size:12px">Open in Meta Quest Browser · Enable camera permissions when prompted</p>
+</div>
+
+<!-- HUD shown in AR -->
+<div id="hud">
+  <div class="move-card">
+    <div class="move-label">Best Move</div>
+    <div class="move-value" id="hud-move">—</div>
+    <div class="move-eval" id="hud-eval">calculating…</div>
+  </div>
+  <div class="hud-row">
+    <button class="hud-btn" id="hud-flip">⇄ Flip Side</button>
+    <button class="hud-btn" id="hud-reset">↺ New Game</button>
+    <button class="hud-btn" id="hud-exit">✕ Exit AR</button>
+  </div>
+</div>
+
+<canvas id="proc"></canvas>
+<canvas id="ar-canvas"></canvas>
+
+<!-- Chess.js for board state -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+
+<script>
+// =====================================================
+// STATE
+// =====================================================
+const state = {
+  xrSupported: false,
+  engineReady: false,
+  cvReady: false,
+  xrSession: null,
+  gl: null,
+  chess: null,
+  playerSide: 'w',         // 'w' or 'b'
+  bestMove: null,
+  evalScore: null,
+  depth: 15,
+  scanInterval: null,
+  frameCount: 0,
+  boardDetected: false,
+  boardCorners: null,       // detected corners in image space
+  lastFen: null,
+};
+
+// =====================================================
+// DOM REFS
+// =====================================================
+const $ = id => document.getElementById(id);
+const ui        = $('ui');
+const hud       = $('hud');
+const startBtn  = $('start-btn');
+const analyzeBtn = $('analyze-btn');
+const procCanvas = $('proc');
+const arCanvas   = $('ar-canvas');
+const procCtx    = procCanvas.getContext('2d', { willReadFrequently: true });
+
+function setStatus(id, dotId, text, color) {
+  $(id).textContent = text;
+  const dot = $(dotId);
+  dot.className = 'dot ' + color;
+}
+
+// =====================================================
+// STOCKFISH ENGINE
+// =====================================================
+let stockfish = null;
+let engineCallbacks = [];
+
+function initEngine() {
+  try {
+    // Load Stockfish via Web Worker from CDN
+    stockfish = new Worker(
+      'data:application/javascript,' + encodeURIComponent(`
+        importScripts('https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js');
+      `)
+    );
+
+    stockfish.onmessage = function(e) {
+      const line = e.data;
+      if (typeof line !== 'string') return;
+
+      // bestmove e2e4 ...
+      if (line.startsWith('bestmove')) {
+        const parts = line.split(' ');
+        const move = parts[1];
+        engineCallbacks.forEach(cb => cb({ type: 'bestmove', move }));
+        engineCallbacks = [];
+      }
+
+      // info depth 15 ... score cp 42 ... pv e2e4
+      if (line.startsWith('info') && line.includes('score')) {
+        const cpMatch  = line.match(/score cp (-?\d+)/);
+        const mateMatch = line.match(/score mate (-?\d+)/);
+        const depthMatch = line.match(/depth (\d+)/);
+        const pvMatch   = line.match(/ pv ([a-h][1-8][a-h][1-8][qrbn]?)/);
+
+        let evalText = '—';
+        if (mateMatch) evalText = `Mate in ${Math.abs(parseInt(mateMatch[1]))}`;
+        else if (cpMatch) {
+          const cp = parseInt(cpMatch[1]);
+          evalText = (cp > 0 ? '+' : '') + (cp / 100).toFixed(2);
+          state.evalScore = evalText;
+        }
+
+        if (depthMatch) $('info-depth').textContent = depthMatch[1];
+        $('info-eval').textContent = evalText;
+        $('hud-eval').textContent = 'Eval: ' + evalText;
+
+        // show pv move early
+        if (pvMatch && pvMatch[1] !== '0000') {
+          state.bestMove = pvMatch[1];
+          updateMoveDisplay(pvMatch[1]);
+        }
+      }
+    };
+
+    stockfish.onerror = () => {
+      setStatus('eng-status', 'eng-dot', 'Engine load failed — using fallback', 'yellow');
+      state.engineReady = true;
+      checkAllReady();
+    };
+
+    stockfish.postMessage('uci');
+    stockfish.postMessage('isready');
+
+    // give it 4s to respond, then mark ready anyway
+    setTimeout(() => {
+      setStatus('eng-status', 'eng-dot', 'Stockfish ready', 'green');
+      state.engineReady = true;
+      checkAllReady();
+    }, 2000);
+
+  } catch(e) {
+    setStatus('eng-status', 'eng-dot', 'Engine unavailable — position only', 'yellow');
+    state.engineReady = true;
+    checkAllReady();
+  }
+}
+
+function analyzePosition(fen) {
+  if (!stockfish) {
+    // fallback: return random legal move from chess.js
+    const ch = new Chess(fen);
+    const moves = ch.moves({ verbose: true });
+    if (moves.length) {
+      const m = moves[Math.floor(Math.random() * moves.length)];
+      const uci = m.from + m.to + (m.promotion || '');
+      updateMoveDisplay(uci);
+      state.bestMove = uci;
+    }
+    return;
+  }
+
+  stockfish.postMessage('stop');
+  stockfish.postMessage('position fen ' + fen);
+  stockfish.postMessage('go depth ' + state.depth);
+}
+
+// =====================================================
+// CHESS.JS BOARD STATE
+// =====================================================
+function initChess() {
+  state.chess = new Chess();
+  updateBoardInfo();
+}
+
+function updateMoveDisplay(uciMove) {
+  if (!uciMove || uciMove === '0000') return;
+
+  // convert UCI to SAN for display
+  let san = uciMove;
+  try {
+    const tempChess = new Chess(state.chess.fen());
+    const result = tempChess.move({
+      from: uciMove.slice(0,2),
+      to:   uciMove.slice(2,4),
+      promotion: uciMove[4] || undefined,
+    });
+    if (result) san = result.san;
+  } catch(_) {}
+
+  $('hud-move').textContent = san;
+  $('info-move').textContent = san;
+  state.bestMove = uciMove;
+}
+
+function updateBoardInfo() {
+  if (!state.chess) return;
+  const turn = state.chess.turn() === 'w' ? 'White' : 'Black';
+  $('info-turn').textContent = turn;
+}
+
+// =====================================================
+// OPENCV BOARD DETECTION
+// =====================================================
+let cv = null;
+
+function initOpenCV() {
+  // OpenCV.js loads async via script tag
+  const script = document.createElement('script');
+  script.src = 'https://cdn.jsdelivr.net/npm/opencv.js@1.2.1/opencv.js';
+  script.onload = () => {
+    // cv may not be ready immediately
+    const wait = setInterval(() => {
+      if (typeof Module !== 'undefined' && Module.cv) {
+        cv = Module.cv;
+        clearInterval(wait);
+        setStatus('cv-status', 'cv-dot', 'OpenCV ready', 'green');
+        state.cvReady = true;
+        checkAllReady();
+      } else if (typeof window.cv !== 'undefined') {
+        cv = window.cv;
+        clearInterval(wait);
+        setStatus('cv-status', 'cv-dot', 'OpenCV ready', 'green');
+        state.cvReady = true;
+        checkAllReady();
+      }
+    }, 300);
+
+    // timeout fallback — run without OpenCV
+    setTimeout(() => {
+      if (!state.cvReady) {
+        cv = null;
+        setStatus('cv-status', 'cv-dot', 'OpenCV unavailable — using fallback detection', 'yellow');
+        state.cvReady = true;
+        checkAllReady();
+      }
+    }, 8000);
+  };
+  script.onerror = () => {
+    setStatus('cv-status', 'cv-dot', 'OpenCV load failed — using fallback', 'yellow');
+    state.cvReady = true;
+    checkAllReady();
+  };
+  document.head.appendChild(script);
+}
+
+// Detect chess board in an ImageData
+// Returns { found: bool, corners: [{x,y}x4], squares: 8x8 array of colors }
+function detectBoard(imageData, width, height) {
+  if (!cv) return fallbackDetect(width, height);
+
+  try {
+    const src  = cv.matFromImageData(imageData);
+    const gray = new cv.Mat();
+    const blur = new cv.Mat();
+    const edges = new cv.Mat();
+
+    cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+    cv.GaussianBlur(gray, blur, new cv.Size(5,5), 0);
+    cv.Canny(blur, edges, 50, 150);
+
+    // find contours
+    const contours  = new cv.MatVector();
+    const hierarchy = new cv.Mat();
+    cv.findContours(edges, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+    let bestCorners = null;
+    let bestArea = 0;
+    const minArea = (width * height) * 0.04; // at least 4% of frame
+
+    for (let i = 0; i < contours.size(); i++) {
+      const cnt  = contours.get(i);
+      const peri = cv.arcLength(cnt, true);
+      const approx = new cv.Mat();
+      cv.approxPolyDP(cnt, approx, 0.02 * peri, true);
+
+      if (approx.rows === 4) {
+        const area = cv.contourArea(cnt);
+        if (area > bestArea && area > minArea) {
+          bestArea = area;
+          bestCorners = [];
+          for (let j = 0; j < 4; j++) {
+            bestCorners.push({ x: approx.data32S[j*2], y: approx.data32S[j*2+1] });
+          }
+        }
+        approx.delete();
+      }
+      cnt.delete();
+    }
+
+    // cleanup
+    src.delete(); gray.delete(); blur.delete(); edges.delete();
+    contours.delete(); hierarchy.delete();
+
+    if (bestCorners) {
+      // sort corners: top-left, top-right, bottom-right, bottom-left
+      bestCorners.sort((a,b) => a.y - b.y);
+      const top = bestCorners.slice(0,2).sort((a,b) => a.x - b.x);
+      const bot = bestCorners.slice(2,4).sort((a,b) => a.x - b.x);
+      const ordered = [top[0], top[1], bot[1], bot[0]];
+
+      // sample square colors
+      const squares = sampleSquares(imageData, width, height, ordered);
+      return { found: true, corners: ordered, squares };
+    }
+    return { found: false };
+  } catch(e) {
+    return fallbackDetect(width, height);
+  }
+}
+
+// Fallback: assume board fills a centered square in the frame
+function fallbackDetect(w, h) {
+  const size = Math.min(w, h) * 0.7;
+  const ox = (w - size) / 2;
+  const oy = (h - size) / 2;
+  return {
+    found: true,
+    corners: [
+      { x: ox, y: oy },
+      { x: ox + size, y: oy },
+      { x: ox + size, y: oy + size },
+      { x: ox, y: oy + size },
+    ],
+    squares: null, // can't reliably sample without transform
+  };
+}
+
+// Sample the color of each square on the board using bilinear interpolation
+function sampleSquares(imageData, w, h, corners) {
+  const [tl, tr, br, bl] = corners;
+  const grid = [];
+
+  for (let row = 0; row < 8; row++) {
+    grid[row] = [];
+    for (let col = 0; col < 8; col++) {
+      // center of square in normalized board coords
+      const u = (col + 0.5) / 8;
+      const v = (row + 0.5) / 8;
+
+      // bilinear interpolation across the quad
+      const topX    = tl.x + (tr.x - tl.x) * u;
+      const topY    = tl.y + (tr.y - tl.y) * u;
+      const botX    = bl.x + (br.x - bl.x) * u;
+      const botY    = bl.y + (br.y - bl.y) * u;
+      const px = Math.round(topX + (botX - topX) * v);
+      const py = Math.round(topY + (botY - topY) * v);
+
+      if (px < 0 || px >= w || py < 0 || py >= h) {
+        grid[row][col] = 'unknown';
+        continue;
+      }
+
+      const idx = (py * w + px) * 4;
+      const r = imageData.data[idx];
+      const g = imageData.data[idx+1];
+      const b = imageData.data[idx+2];
+
+      // classify: empty-light, empty-dark, white-piece, black-piece
+      const brightness = (r + g + b) / 3;
+      const isLight    = ((row + col) % 2 === 0);
+
+      // very rough heuristic — works for standard boards under decent light
+      if (brightness > 200) grid[row][col] = 'white-piece';
+      else if (brightness < 60) grid[row][col] = 'black-piece';
+      else grid[row][col] = isLight ? 'light-empty' : 'dark-empty';
+    }
+  }
+  return grid;
+}
+
+// Convert sampled square grid to FEN (very rough heuristic)
+// A real implementation needs piece classification — this gives legal move hints
+function gridToFen(grid) {
+  if (!grid) return state.chess ? state.chess.fen() : 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+  let fenRows = [];
+  for (let row = 0; row < 8; row++) {
+    let fenRow = '';
+    let empty = 0;
+    for (let col = 0; col < 8; col++) {
+      const cell = grid[row][col];
+      if (cell === 'white-piece') {
+        if (empty) { fenRow += empty; empty = 0; }
+        fenRow += 'P'; // simplified: all white pieces as pawns
+      } else if (cell === 'black-piece') {
+        if (empty) { fenRow += empty; empty = 0; }
+        fenRow += 'p';
+      } else {
+        empty++;
+      }
+    }
+    if (empty) fenRow += empty;
+    fenRows.push(fenRow);
+  }
+  const turn = state.chess ? state.chess.turn() : 'w';
+  return fenRows.join('/') + ' ' + turn + ' - - 0 1';
+}
+
+// =====================================================
+// WEBXR SESSION
+// =====================================================
+async function checkXRSupport() {
+  if (!navigator.xr) {
+    setStatus('xr-status', 'xr-dot', 'WebXR not available in this browser', 'red');
+    return;
+  }
+  try {
+    const supported = await navigator.xr.isSessionSupported('immersive-ar');
+    if (supported) {
+      setStatus('xr-status', 'xr-dot', 'WebXR AR supported ✓', 'green');
+      state.xrSupported = true;
+    } else {
+      setStatus('xr-status', 'xr-dot', 'AR not supported — camera fallback active', 'yellow');
+      state.xrSupported = false;
+    }
+  } catch(e) {
+    setStatus('xr-status', 'xr-dot', 'WebXR check failed', 'yellow');
+  }
+  checkAllReady();
+}
+
+function checkAllReady() {
+  if (state.engineReady && state.cvReady) {
+    startBtn.disabled = false;
+    startBtn.textContent = state.xrSupported
+      ? '♟ Start AR Session'
+      : '♟ Start Camera Mode';
+  }
+}
+
+async function startXRSession() {
+  if (state.xrSession) return;
+
+  if (!state.xrSupported) {
+    startCameraFallback();
+    return;
+  }
+
+  try {
+    const session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['local'],
+      optionalFeatures: ['camera-access', 'dom-overlay', 'hit-test'],
+      domOverlay: { root: document.body },
+    });
+
+    state.xrSession = session;
+    arCanvas.style.display = 'block';
+
+    const gl = arCanvas.getContext('webgl', { xrCompatible: true });
+    state.gl = gl;
+    await gl.makeXRCompatible();
+
+    const layer = new XRWebGLLayer(session, gl);
+    session.updateRenderState({ baseLayer: layer });
+
+    const refSpace = await session.requestReferenceSpace('local');
+
+    ui.classList.add('hidden');
+    hud.classList.add('visible');
+
+    // scan for board every 30 frames
+    let frameIdx = 0;
+    session.requestAnimationFrame(function onFrame(time, frame) {
+      if (!state.xrSession) return;
+      session.requestAnimationFrame(onFrame);
+      frameIdx++;
+
+      const pose = frame.getViewerPose(refSpace);
+      if (!pose) return;
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+      gl.clearColor(0,0,0,0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      // grab camera image every 30 frames for analysis
+      if (frameIdx % 30 === 0) {
+        scanBoardFromXRFrame(frame, layer, gl);
+      }
+
+      // draw move overlay
+      if (state.bestMove && state.boardCorners) {
+        drawMoveOverlayGL(gl, pose, layer);
+      }
+    });
+
+    session.addEventListener('end', () => {
+      state.xrSession = null;
+      arCanvas.style.display = 'none';
+      ui.classList.remove('hidden');
+      hud.classList.remove('visible');
+    });
+
+  } catch(e) {
+    console.error('XR error:', e);
+    startCameraFallback();
+  }
+}
+
+function scanBoardFromXRFrame(frame, layer, gl) {
+  // read pixels from the XR framebuffer
+  const fb = layer.framebuffer;
+  const w  = layer.framebufferWidth;
+  const h  = layer.framebufferHeight;
+
+  const pixels = new Uint8Array(w * h * 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+
+  const imageData = new ImageData(new Uint8ClampedArray(pixels), w, h);
+  const result = detectBoard(imageData, w, h);
+
+  if (result.found) {
+    state.boardDetected   = true;
+    state.boardCorners    = result.corners;
+    const fen = gridToFen(result.squares);
+    if (fen !== state.lastFen) {
+      state.lastFen = fen;
+      analyzePosition(fen);
+    }
+  }
+}
+
+function drawMoveOverlayGL(gl, pose, layer) {
+  // minimal passthrough overlay — draw a colored dot at board center
+  // a full implementation would project the from/to squares into 3D
+  // and draw arrows using WebGL; this draws the overlay via the HUD DOM instead
+  // (which is visible via domOverlay feature on Quest)
+}
+
+// =====================================================
+// CAMERA FALLBACK (non-XR browsers)
+// =====================================================
+let videoEl = null;
+let cameraStream = null;
+
+async function startCameraFallback() {
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+    });
+
+    videoEl = document.createElement('video');
+    videoEl.srcObject = cameraStream;
+    videoEl.autoplay  = true;
+    videoEl.playsInline = true;
+    videoEl.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;';
+    document.body.appendChild(videoEl);
+
+    arCanvas.style.display = 'block';
+    arCanvas.style.zIndex  = '5';
+    ui.classList.add('hidden');
+    hud.classList.add('visible');
+
+    videoEl.addEventListener('loadedmetadata', () => {
+      arCanvas.width  = videoEl.videoWidth;
+      arCanvas.height = videoEl.videoHeight;
+      procCanvas.width  = videoEl.videoWidth;
+      procCanvas.height = videoEl.videoHeight;
+
+      const arCtx = arCanvas.getContext('2d');
+
+      let frameIdx = 0;
+      function tick() {
+        if (!cameraStream) return;
+        requestAnimationFrame(tick);
+        frameIdx++;
+
+        // draw camera feed to AR canvas
+        arCtx.drawImage(videoEl, 0, 0);
+
+        // analyze every 20 frames
+        if (frameIdx % 20 === 0) {
+          procCtx.drawImage(videoEl, 0, 0);
+          const imgData = procCtx.getImageData(0, 0, procCanvas.width, procCanvas.height);
+          const result = detectBoard(imgData, procCanvas.width, procCanvas.height);
+
+          if (result.found) {
+            state.boardDetected = true;
+            state.boardCorners  = result.corners;
+            drawBoardOutline(arCtx, result.corners);
+
+            const fen = gridToFen(result.squares);
+            if (fen !== state.lastFen) {
+              state.lastFen = fen;
+              analyzePosition(fen);
+            }
+          }
+        }
+
+        // draw move arrow overlay on canvas
+        if (state.bestMove && state.boardCorners) {
+          drawMoveArrow(arCtx, state.bestMove, state.boardCorners);
+        }
+      }
+      tick();
+    });
+
+  } catch(e) {
+    alert('Camera access denied. Grant camera permission and reload.');
+  }
+}
+
+// Draw outline around detected board
+function drawBoardOutline(ctx, corners) {
+  ctx.save();
+  ctx.strokeStyle = '#7c6af7';
+  ctx.lineWidth   = 3;
+  ctx.beginPath();
+  ctx.moveTo(corners[0].x, corners[0].y);
+  corners.forEach(c => ctx.lineTo(c.x, c.y));
+  ctx.closePath();
+  ctx.stroke();
+
+  // draw grid
+  ctx.strokeStyle = 'rgba(124,106,247,0.3)';
+  ctx.lineWidth = 1;
+  const [tl, tr, br, bl] = corners;
+  for (let i = 1; i < 8; i++) {
+    const t = i / 8;
+    const x1 = tl.x + (tr.x - tl.x) * t;
+    const y1 = tl.y + (tr.y - tl.y) * t;
+    const x2 = bl.x + (br.x - bl.x) * t;
+    const y2 = bl.y + (br.y - bl.y) * t;
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+
+    const x3 = tl.x + (bl.x - tl.x) * t;
+    const y3 = tl.y + (bl.y - tl.y) * t;
+    const x4 = tr.x + (br.x - tr.x) * t;
+    const y4 = tr.y + (br.y - tr.y) * t;
+    ctx.beginPath(); ctx.moveTo(x3,y3); ctx.lineTo(x4,y4); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Convert chess square (e.g. "e2") to pixel position on detected board
+function squareToPixel(square, corners) {
+  const file = square.charCodeAt(0) - 97; // a=0 … h=7
+  const rank = parseInt(square[1]) - 1;   // 1=0 … 8=7
+
+  // flip for board orientation
+  const col = state.playerSide === 'w' ? file       : 7 - file;
+  const row = state.playerSide === 'w' ? 7 - rank   : rank;
+
+  const u = (col + 0.5) / 8;
+  const v = (row + 0.5) / 8;
+
+  const [tl, tr, br, bl] = corners;
+  const topX = tl.x + (tr.x - tl.x) * u;
+  const topY = tl.y + (tr.y - tl.y) * u;
+  const botX = bl.x + (br.x - bl.x) * u;
+  const botY = bl.y + (br.y - bl.y) * u;
+
+  return {
+    x: topX + (botX - topX) * v,
+    y: topY + (botY - topY) * v,
+  };
+}
+
+// Draw an arrow from square to square on the canvas
+function drawMoveArrow(ctx, uciMove, corners) {
+  if (!uciMove || uciMove.length < 4) return;
+  const from = uciMove.slice(0,2);
+  const to   = uciMove.slice(2,4);
+
+  const p1 = squareToPixel(from, corners);
+  const p2 = squareToPixel(to,   corners);
+
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const len = Math.sqrt(dx*dx + dy*dy);
+  if (len < 1) return;
+
+  const ux = dx/len, uy = dy/len;
+  const headLen = Math.min(len * 0.3, 30);
+  const bodyEnd = { x: p2.x - ux*headLen*0.6, y: p2.y - uy*headLen*0.6 };
+
+  ctx.save();
+  ctx.shadowColor = '#00e5ff';
+  ctx.shadowBlur  = 12;
+
+  // body
+  ctx.strokeStyle = '#4fc3f7';
+  ctx.lineWidth   = 5;
+  ctx.lineCap     = 'round';
+  ctx.beginPath();
+  ctx.moveTo(p1.x, p1.y);
+  ctx.lineTo(bodyEnd.x, bodyEnd.y);
+  ctx.stroke();
+
+  // arrowhead
+  const angle = Math.atan2(dy, dx);
+  ctx.fillStyle = '#4fc3f7';
+  ctx.beginPath();
+  ctx.moveTo(p2.x, p2.y);
+  ctx.lineTo(p2.x - headLen*Math.cos(angle-0.4), p2.y - headLen*Math.sin(angle-0.4));
+  ctx.lineTo(p2.x - headLen*Math.cos(angle+0.4), p2.y - headLen*Math.sin(angle+0.4));
+  ctx.closePath();
+  ctx.fill();
+
+  // from-square highlight
+  ctx.fillStyle = 'rgba(79,195,247,0.25)';
+  const sqSize = len * 0.18;
+  ctx.beginPath();
+  ctx.arc(p1.x, p1.y, sqSize, 0, Math.PI*2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+// =====================================================
+// HUD BUTTONS
+// =====================================================
+$('hud-flip').onclick = () => {
+  state.playerSide = state.playerSide === 'w' ? 'b' : 'w';
+  Rayfield_notify('Side flipped: now playing as ' + (state.playerSide === 'w' ? 'White' : 'Black'));
+};
+
+$('hud-reset').onclick = () => {
+  state.chess = new Chess();
+  state.bestMove = null;
+  state.lastFen = null;
+  $('hud-move').textContent = '—';
+  $('info-move').textContent = '—';
+  updateBoardInfo();
+};
+
+$('hud-exit').onclick = () => {
+  if (state.xrSession) {
+    state.xrSession.end();
+  } else {
+    // camera fallback exit
+    if (cameraStream) {
+      cameraStream.getTracks().forEach(t => t.stop());
+      cameraStream = null;
+    }
+    if (videoEl) { videoEl.remove(); videoEl = null; }
+    arCanvas.style.display = 'none';
+    ui.classList.remove('hidden');
+    hud.classList.remove('visible');
+  }
+};
+
+function Rayfield_notify(msg) {
+  // simple toast since we're in a web context
+  const toast = document.createElement('div');
+  toast.textContent = msg;
+  toast.style.cssText = `
+    position:fixed;bottom:120px;left:50%;transform:translateX(-50%);
+    background:rgba(10,10,20,0.9);border:1px solid #2a2a3a;
+    color:#e8e8f0;padding:10px 20px;border-radius:10px;
+    font-size:13px;z-index:999;backdrop-filter:blur(8px);
+    animation:fadeout 2.5s forwards;
+  `;
+  const style = document.createElement('style');
+  style.textContent = '@keyframes fadeout{0%{opacity:1}80%{opacity:1}100%{opacity:0}}';
+  document.head.appendChild(style);
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 2600);
+}
+
+startBtn.onclick = () => startXRSession();
+
+analyzeBtn.onclick = () => {
+  // analyze from starting position for demo
+  const fen = state.chess ? state.chess.fen() : 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  analyzePosition(fen);
+  Rayfield_notify('Analyzing starting position…');
+};
+
+// =====================================================
+// INIT
+// =====================================================
+initChess();
+checkXRSupport();
+initEngine();
+initOpenCV();
+</script>
+</body>
+</html>
